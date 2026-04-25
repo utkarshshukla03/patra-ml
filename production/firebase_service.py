@@ -49,14 +49,33 @@ class FirebaseService:
         """
         try:
             if not firebase_admin._apps:
-                if service_account_path and os.path.exists(service_account_path):
-                    cred = credentials.Certificate(service_account_path)
-                    firebase_admin.initialize_app(cred)
-                    self.logger.info("Firebase initialized with service account")
-                else:
-                    # Try to initialize with default credentials (for production)
-                    firebase_admin.initialize_app()
-                    self.logger.info("Firebase initialized with default credentials")
+                # 1. Try from JSON string env var (recommended for production)
+                service_account_json = os.getenv('FIREBASE_SERVICE_ACCOUNT_JSON')
+                
+                if service_account_json:
+                    try:
+                        service_account_info = json.loads(service_account_json)
+                        cred = credentials.Certificate(service_account_info)
+                        firebase_admin.initialize_app(cred)
+                        self.logger.info("Firebase initialized with JSON string from FIREBASE_SERVICE_ACCOUNT_JSON")
+                    except Exception as json_e:
+                        self.logger.error(f"Failed to parse FIREBASE_SERVICE_ACCOUNT_JSON: {json_e}")
+                        # Fall back to other methods
+                
+                # 2. Try from path if not initialized yet
+                if not firebase_admin._apps:
+                    if service_account_path and os.path.exists(service_account_path):
+                        cred = credentials.Certificate(service_account_path)
+                        firebase_admin.initialize_app(cred)
+                        self.logger.info(f"Firebase initialized with service account file: {service_account_path}")
+                    else:
+                        # 3. Try to initialize with default credentials (for production)
+                        try:
+                            firebase_admin.initialize_app()
+                            self.logger.info("Firebase initialized with default credentials")
+                        except Exception as cred_e:
+                            self.logger.error(f"Default credential initialization failed: {cred_e}")
+                            return False
             
             self.db = firestore.client()
             self.connected = True

@@ -21,3 +21,6 @@ tqdm>=4.68.0
 
 # Optional for production logging & monitoring
 python-dotenv>=1.0.0
+
+# Production Server
+gunicorn>=21.2.0

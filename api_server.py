@@ -39,9 +39,38 @@ CORS(app)  # Enable CORS for Flutter web app
 logging.basicConfig(level=logging.INFO)
 logger = get_logger(__name__)
 
+def _resolve_service_account_path() -> str | None:
+    """Resolve Firebase service account path reliably across cwd/reloader changes."""
+    env_path = os.getenv('FIREBASE_SERVICE_ACCOUNT_PATH')
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+
+    candidate_paths: List[str] = []
+    if env_path:
+        candidate_paths.append(env_path)
+        if not os.path.isabs(env_path):
+            candidate_paths.append(os.path.join(base_dir, env_path))
+
+    candidate_paths.extend([
+        os.path.join(base_dir, 'firebase-service-account.json'),
+        os.path.join(base_dir, 'firebase-adminsdk.json'),
+    ])
+
+    for path in candidate_paths:
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
 # Initialize Firebase
-service_account_path = os.getenv('FIREBASE_SERVICE_ACCOUNT_PATH', 'firebase-service-account.json')
-firebase_initialized = initialize_firebase(service_account_path if os.path.exists(service_account_path) else None)
+service_account_path = _resolve_service_account_path()
+firebase_initialized = initialize_firebase(service_account_path)
+
+if service_account_path:
+    logger.info(f"Using Firebase service account: {service_account_path}")
+else:
+    logger.warning(
+        "No Firebase service account file found. Falling back to default credentials."
+    )
 
 if not firebase_initialized:
     logger.warning("Firebase initialization failed - some features may not work")
@@ -52,6 +81,7 @@ def health_check():
     try:
         firebase_service = get_firebase_service()
         firebase_status = firebase_service.is_connected()
+        health_warning = None
         
         # Test Firebase connectivity
         user_count = 0
@@ -59,8 +89,8 @@ def health_check():
             try:
                 users_df = firebase_service.get_all_users()
                 user_count = len(users_df)
-            except:
-                firebase_status = False
+            except Exception as e:
+                health_warning = f"Connected to Firebase but failed to read users: {e}"
         
         return jsonify({
             'status': 'healthy' if firebase_status else 'degraded',
@@ -68,6 +98,7 @@ def health_check():
             'version': '2.0.0',
             'firebase_connected': firebase_status,
             'users_in_database': user_count,
+            'warning': health_warning,
             'features': {
                 'ml_recommendations': firebase_status,
                 'interaction_tracking': firebase_status,

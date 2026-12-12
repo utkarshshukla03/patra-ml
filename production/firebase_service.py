@@ -9,22 +9,31 @@ It provides real-time data access and replaces the old CSV-based approach.
 import firebase_admin
 from firebase_admin import credentials, firestore
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Dict, List, Optional, Any
 import os
 import json
+import threading
+import time
+
+# Reading the whole `users` collection costs 1 Firestore read per user, so it is cached
+# in memory. New sign-ups / profile edits show up in recommendations after at most this long.
+USERS_CACHE_TTL_SECONDS = int(os.getenv("USERS_CACHE_TTL_SECONDS", "300"))
 
 class FirebaseService:
     """
     Handles all Firebase operations for the ML backend
     """
-    
+
     def __init__(self):
         self.db = None
         self.connected = False
         self.logger = logging.getLogger(__name__)
-    
+        self._users_cache: Optional[pd.DataFrame] = None
+        self._users_cache_time = 0.0
+        self._users_lock = threading.Lock()
+
     def _clean_data(self, data):
         """Clean data for JSON serialization, handling pandas NaT and other issues"""
         if isinstance(data, dict):
@@ -91,17 +100,33 @@ class FirebaseService:
         """Check if Firebase is connected"""
         return self.connected and self.db is not None
     
-    def get_all_users(self) -> pd.DataFrame:
+    def get_all_users(self, force_refresh: bool = False) -> pd.DataFrame:
         """
-        Get all users from Firebase
-        
-        Returns:
-            DataFrame with user data
+        Get all users, cached in memory for USERS_CACHE_TTL_SECONDS.
+        Returns a copy, so callers may modify it freely.
+        If a refresh fails, the previous (stale) data is served instead of nothing.
         """
+        if not self.is_connected():
+            self.logger.error("Error getting users: Firebase not connected")
+            return pd.DataFrame()
+
+        # One thread refreshes at a time; concurrent requests wait and reuse the result
+        with self._users_lock:
+            age = time.monotonic() - self._users_cache_time
+            if force_refresh or self._users_cache is None or age >= USERS_CACHE_TTL_SECONDS:
+                fresh = self._fetch_all_users()
+                if fresh is not None:
+                    self._users_cache = fresh
+                    self._users_cache_time = time.monotonic()
+                elif self._users_cache is not None:
+                    self.logger.warning("Serving cached users after a failed refresh")
+                else:
+                    return pd.DataFrame()
+            return self._users_cache.copy()
+
+    def _fetch_all_users(self) -> Optional[pd.DataFrame]:
+        """Read the whole users collection from Firestore. Returns None on error."""
         try:
-            if not self.is_connected():
-                raise Exception("Firebase not connected")
-            
             users_ref = self.db.collection('users')
             docs = users_ref.stream()
             
@@ -114,13 +139,13 @@ class FirebaseService:
                 users_data.append(user_data)
             
             df = pd.DataFrame(users_data)
-            self.logger.info(f"Retrieved {len(df)} users from Firebase")
+            self.logger.info(f"Retrieved {len(df)} users from Firebase (cached for {USERS_CACHE_TTL_SECONDS}s)")
             return df
-            
+
         except Exception as e:
             self.logger.error(f"Error getting users: {e}")
-            return pd.DataFrame()
-    
+            return None
+
     def get_user_by_id(self, user_id: str) -> Optional[Dict]:
         """
         Get specific user by ID
@@ -198,19 +223,24 @@ class FirebaseService:
             if not self.is_connected():
                 raise Exception("Firebase not connected")
             
-            cutoff_date = datetime.now() - timedelta(days=days_back)
-            
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days_back)
+
+            # Equality-only query: combining it with a timestamp range would need a
+            # Firestore composite index. One user's interactions are few, so the
+            # date filter is applied in pandas instead.
             interactions_ref = self.db.collection('interactions')
-            query = interactions_ref.where('user_id', '==', user_id).where('timestamp', '>=', cutoff_date)
-            docs = query.stream()
-            
+            docs = interactions_ref.where('user_id', '==', user_id).stream()
+
             interactions_data = []
             for doc in docs:
                 interaction_data = doc.to_dict()
                 interaction_data['id'] = doc.id
                 interactions_data.append(interaction_data)
-            
+
             df = pd.DataFrame(interactions_data)
+            if not df.empty and 'timestamp' in df.columns:
+                timestamps = pd.to_datetime(df['timestamp'], utc=True, errors='coerce')
+                df = df[timestamps.isna() | (timestamps >= cutoff_date)].reset_index(drop=True)
             self.logger.info(f"Retrieved {len(df)} interactions for user {user_id}")
             return df
             

@@ -139,6 +139,9 @@ def adjust_candidate_scores(user_id: str, candidates_df: pd.DataFrame) -> pd.Dat
     # Initialize weights
     candidates_df["interaction_weight"] = DEFAULT_WEIGHT
 
+    if user_swipes.empty or "target_user_id" not in user_swipes.columns or "action" not in user_swipes.columns:
+        return candidates_df.sort_values(by="score", ascending=False).reset_index(drop=True)
+
     for idx, row in candidates_df.iterrows():
         target_id = row["user_id"]
         previous_action = user_swipes[user_swipes["target_user_id"] == target_id]
@@ -149,7 +152,7 @@ def adjust_candidate_scores(user_id: str, candidates_df: pd.DataFrame) -> pd.Dat
             candidates_df.at[idx, "interaction_weight"] = weight
 
             # Optional: downweight rejects entirely
-            if action.lower() == "reject":
+            if action.lower() in ("reject", "dislike"):  # the API records 'dislike'
                 candidates_df.at[idx, "score"] = 0.0
             else:
                 candidates_df.at[idx, "score"] *= weight

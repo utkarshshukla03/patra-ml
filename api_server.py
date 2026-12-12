@@ -304,66 +304,6 @@ def record_user_interaction():
             'message': 'Failed to record interaction'
         }), 500
 
-@app.route('/api/debug/firebase', methods=['GET'])
-def debug_firebase():
-    """Debug endpoint to test Firebase connectivity and show sample data"""
-    try:
-        firebase_service = get_firebase_service()
-        
-        if not firebase_service.is_connected():
-            return jsonify({
-                'firebase_connected': False,
-                'error': 'Firebase not connected'
-            })
-        
-        # Test operations
-        users_df = firebase_service.get_all_users()
-        swipes_df = firebase_service.get_swipe_data()
-        
-        # Get sample user IDs safely
-        sample_user_ids = []
-        sample_users = []
-        
-        if not users_df.empty:
-            try:
-                # Get sample user IDs
-                if 'id' in users_df.columns:
-                    sample_user_ids = users_df['id'].head(5).fillna('').astype(str).tolist()
-                
-                # Get sample users with safe conversion
-                sample_users_raw = users_df.head(3).fillna('').to_dict('records')
-                for user in sample_users_raw:
-                    cleaned_user = {}
-                    for k, v in user.items():
-                        try:
-                            if v is None or (hasattr(v, '__len__') and len(str(v)) == 0):
-                                cleaned_user[k] = None
-                            elif hasattr(v, 'isoformat'):  # datetime objects
-                                cleaned_user[k] = v.isoformat()
-                            else:
-                                cleaned_user[k] = str(v) if v is not None else None
-                        except:
-                            cleaned_user[k] = str(v) if v is not None else None
-                    sample_users.append(cleaned_user)
-            except Exception as e:
-                logger.error(f"Error processing sample data: {e}")
-                sample_user_ids = []
-                sample_users = []
-        
-        return jsonify({
-            'firebase_connected': True,
-            'users_count': len(users_df),
-            'swipes_count': len(swipes_df),
-            'sample_user_ids': sample_user_ids,
-            'sample_users': sample_users
-        })
-    except Exception as e:
-        return jsonify({
-            'firebase_connected': False,
-            'error': str(e),
-            'traceback': traceback.format_exc()
-        })
-
 if __name__ == '__main__':
     debug_mode = os.getenv('FLASK_ENV') == 'development'
     port = int(os.getenv('PORT', 5000))

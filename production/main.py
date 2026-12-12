@@ -114,13 +114,9 @@ def record_interaction(user_id: str, target_id: str, action: str) -> bool:
                 process_interaction_firebase(user_id, target_id, action)
             except:
                 logger.warning("Elo update not available")
-            
-            # Update interaction weights if available
-            try:
-                update_user_interactions(user_id, target_id, action)
-            except:
-                logger.warning("Interaction weight update not available")
-                
+
+            # (update_user_interactions() is not called here: it only calls
+            #  save_interaction() again, which wrote every swipe twice.)
             logger.info(f"Successfully recorded interaction: {user_id} -> {target_id} ({action})")
             return True
         

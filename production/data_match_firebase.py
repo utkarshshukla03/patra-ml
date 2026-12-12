@@ -162,8 +162,10 @@ def get_top_matches(user_id: str, top_n: int = 20, use_swipe_logs: bool = True) 
         swiped_users = set()
         if use_swipe_logs:
             user_interactions = firebase_service.get_user_interactions(user_id, days_back=90)
-            if not user_interactions.empty:
-                swiped_users = set(user_interactions['targetUserId'].unique())
+            # The API saves 'target_id'; also accept the camelCase name in case the app writes it
+            for col in ('target_id', 'targetUserId'):
+                if col in user_interactions.columns:
+                    swiped_users |= set(user_interactions[col].dropna().unique())
         
         # Calculate match scores
         matches = []

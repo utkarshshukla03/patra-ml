@@ -1,3 +1,10 @@
+---
+title: Patra ML
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Patra ML Backend
 
 This folder contains the machine learning backend for the Patra project. It provides user recommendation logic, bio-based matching, interaction-based personalization, and dynamic ranking using Elo scores. The backend is designed to be run as a CLI tool for generating and updating user recommendations.

@@ -1,0 +1,13 @@
+.git
+__pycache__/
+*.pyc
+venv/
+ml_env/
+env/
+.env*
+firebase-adminsdk.json
+firebase-service-account.json
+*.log
+.DS_Store
+.vscode/
+.idea/

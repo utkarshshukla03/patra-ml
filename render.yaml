@@ -1,0 +1,13 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: patra-ml
+    runtime: docker
+    plan: free
+    region: singapore   # oregon | ohio | virginia | frankfurt | singapore - pick the one closest to your users
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/ping   # NOT /api/health: that reads every user from Firestore
+    autoDeploy: true
+    envVars:
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false   # Render asks for the value when you create the Blueprint

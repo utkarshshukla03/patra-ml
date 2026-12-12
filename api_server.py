@@ -15,6 +15,7 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import os
 import sys
+import threading
 import pandas as pd
 import logging
 from typing import Dict, List, Any
@@ -74,6 +75,25 @@ else:
 
 if not firebase_initialized:
     logger.warning("Firebase initialization failed - some features may not work")
+
+
+def _warm_up_bio_model():
+    """Load the bio model in the background so the port opens immediately on startup."""
+    try:
+        from production.bio_match import warm_up
+        warm_up()
+    except Exception as e:
+        logger.warning(f"Bio model warm-up failed (bio matching will retry on first request): {e}")
+
+
+threading.Thread(target=_warm_up_bio_model, daemon=True).start()
+
+
+@app.route('/api/ping', methods=['GET'])
+def ping():
+    """Cheap liveness check (no Firestore reads) - use this for uptime monitors / health checks."""
+    return jsonify({'status': 'ok'})
+
 
 @app.route('/api/health', methods=['GET'])
 def health_check():

@@ -14,9 +14,16 @@ from typing import Optional, List, Dict
 from production.logger import get_logger
 from production.firebase_service import get_firebase_service, initialize_firebase_service
 from production.data_match_firebase import get_top_matches, prepare_candidate_pool
-from production.bio_match import top_similar_bios_firebase
+from production.bio_match import bio_similarity_scores
+from production.config_loader import load_config
 from production.reject_superlike_like import adjust_candidate_scores, update_user_interactions
 from production.elo_update import process_interaction_firebase, get_elo_scores_firebase
+import os
+
+# Bio matching: share of the score that comes from bio similarity (settings.yaml weights.bio)
+BIO_MATCHING_ENABLED = os.getenv("BIO_MATCHING_ENABLED", "true").lower() != "false"
+BIO_WEIGHT = float(load_config().get("weights", {}).get("bio", 0.23))
+BIO_CANDIDATE_POOL = int(os.getenv("BIO_CANDIDATE_POOL", "50"))
 
 # -------------------- INIT --------------------
 logger = get_logger(__name__)
@@ -43,12 +50,16 @@ def generate_user_feed(user_id: str, top_n: int = 10) -> pd.DataFrame:
     try:
         logger.info(f"Generating feed for user {user_id} (top {top_n})")
         
-        # 1. Get base matches from Firebase
-        base_matches = get_top_matches(user_id, top_n=top_n * 2, use_swipe_logs=True)
+        # 1. Get base matches from Firebase (a wider pool so bio similarity can re-rank it)
+        pool_size = max(top_n * 2, BIO_CANDIDATE_POOL)
+        base_matches = get_top_matches(user_id, top_n=pool_size, use_swipe_logs=True)
         if base_matches.empty:
             logger.warning(f"No base matches found for user {user_id}")
             return pd.DataFrame()
-        
+
+        # 1b. Blend in bio similarity
+        base_matches = apply_bio_scores(user_id, base_matches)
+
         # 2. Apply interaction weights (if implemented)
         try:
             weighted_matches = adjust_candidate_scores(user_id, base_matches)
@@ -64,8 +75,11 @@ def generate_user_feed(user_id: str, top_n: int = 10) -> pd.DataFrame:
             elo_enhanced = weighted_matches
         
         # 4. Final ranking and selection
-        final_feed = elo_enhanced.head(top_n)
-        final_feed = final_feed.rename(columns={'score': 'final_score'})
+        # (apply_elo_scores_firebase already adds 'final_score'; renaming 'score' too
+        #  would create a duplicate column)
+        final_feed = elo_enhanced.head(top_n).copy()
+        if 'final_score' not in final_feed.columns:
+            final_feed['final_score'] = final_feed['score']
         
         logger.info(f"Generated feed with {len(final_feed)} recommendations for user {user_id}")
         return final_feed
@@ -117,6 +131,40 @@ def record_interaction(user_id: str, target_id: str, action: str) -> bool:
         return False
 
 
+def apply_bio_scores(user_id: str, matches_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Blend bio similarity into 'score':  score = (1 - BIO_WEIGHT) * base_score + BIO_WEIGHT * bio_score
+
+    Adds 'base_score' and 'bio_score' columns. Candidates without a bio get bio_score 0.
+    If the user has no bio, or anything fails, the base score is kept unchanged.
+    """
+    df = matches_df.copy()
+    df['base_score'] = df['score']
+    df['bio_score'] = 0.0
+
+    if not BIO_MATCHING_ENABLED or 'bio' not in df.columns:
+        return df
+
+    try:
+        user = get_firebase_service().get_user_by_id(user_id) or {}
+        candidate_bios = dict(zip(df['user_id'], df['bio']))
+        similarities = bio_similarity_scores(user_id, user.get('bio', ''), candidate_bios)
+        if not similarities:
+            logger.info(f"User {user_id} has no bio - using profile score only")
+            return df
+
+        df['bio_score'] = df['user_id'].map(similarities).fillna(0.0)
+        df['score'] = (1 - BIO_WEIGHT) * df['base_score'] + BIO_WEIGHT * df['bio_score']
+        df = df.sort_values('score', ascending=False).reset_index(drop=True)
+        logger.info(f"Applied bio similarity to {len(similarities)} candidates for user {user_id}")
+    except Exception as e:
+        logger.warning(f"Bio matching failed, using profile score only: {e}")
+        df['score'] = df['base_score']
+        df['bio_score'] = 0.0
+
+    return df
+
+
 def apply_elo_scores_firebase(matches_df: pd.DataFrame) -> pd.DataFrame:
     """
     Apply Elo scores to matches (placeholder implementation)
@@ -163,13 +211,14 @@ def get_user_recommendations(user_id: str, count: int = 10) -> List[Dict]:
             return []
         
         recommendations = []
-        for idx, row in feed_df.iterrows():
+        for rank, (_, row) in enumerate(feed_df.iterrows(), start=1):
             recommendations.append({
                 'user_id': row['user_id'],
                 'name': row.get('name', 'Unknown'),
                 'gender': row.get('gender', ''),
                 'score': float(row.get('final_score', row.get('score', 0))),
-                'rank': idx + 1
+                'bio_score': round(float(row.get('bio_score', 0.0)), 4),
+                'rank': rank
             })
         
         return recommendations

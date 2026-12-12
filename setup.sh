@@ -24,9 +24,9 @@ mkdir -p logs
 # Download pre-trained sentence transformer model
 echo "🧠 Downloading ML models..."
 python -c "
-from sentence_transformers import SentenceTransformer
-model = SentenceTransformer('all-MiniLM-L6-v2')
-print('✅ Sentence transformer model downloaded')
+from fastembed import TextEmbedding
+TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')
+print('✅ Bio embedding model downloaded')
 "
 
 echo "✅ Setup completed!"

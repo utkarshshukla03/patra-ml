@@ -184,6 +184,7 @@ def get_top_matches(user_id: str, top_n: int = 20, use_swipe_logs: bool = True) 
                 'age': candidate.get('age', 0),
                 'gender': candidate.get('gender', ''),
                 'location': candidate.get('location', ''),
+                'bio': candidate.get('bio', ''),
                 'score': score,
                 'timestamp': datetime.now()
             })
